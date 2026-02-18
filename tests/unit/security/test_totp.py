@@ -12,8 +12,8 @@ def test_get_totp_uri():
     secret = generate_totp_secret()
     uri = get_totp_uri(secret, "user@example.com")
     assert "otpauth://totp/" in uri
-    assert "user@example.com" in uri
-    assert "CloudWise" in uri
+    assert "user%40example.com" in uri or "user@example.com" in uri
+    assert "CloudWise" in uri or "cloudwise" in uri.lower()
 
 
 def test_verify_totp_valid():

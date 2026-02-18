@@ -65,7 +65,7 @@ async def login(
     tokens = create_token_pair(user.id, user.role, requires_2fa=requires_2fa)
     await log_action(db, "user.login", user.id, "user", str(user.id), request=request)
 
-    return TokenResponse(**tokens, requires_2fa=requires_2fa)
+    return TokenResponse(**tokens)
 
 
 @router.post("/verify-2fa", response_model=TokenResponse)

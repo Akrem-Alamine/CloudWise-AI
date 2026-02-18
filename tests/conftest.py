@@ -1,32 +1,45 @@
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
-from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from backend.app.config import Settings, get_settings
 from backend.app.db.base import Base
 from backend.app.db.session import get_db
-from backend.app.main import app
 from backend.app.models.user import User
-from backend.app.security.jwt import create_token_pair
 from backend.app.security.password import hash_password
 
 
-# Test settings override
+# Override settings BEFORE anything else caches them
+_test_settings = Settings(
+    database_url="sqlite+aiosqlite:///./test.db",
+    secret_key="test-secret-key-for-testing-only",
+    jwt_algorithm="HS256",
+    app_env="development",
+    debug=True,
+    anthropic_api_key="test-key",
+)
+
+# Clear the lru_cache and replace with test settings
+get_settings.cache_clear()
+
+
 def get_test_settings() -> Settings:
-    return Settings(
-        database_url="sqlite+aiosqlite:///./test.db",
-        secret_key="test-secret-key-for-testing-only",
-        jwt_algorithm="HS256",
-        app_env="development",
-        debug=True,
-        anthropic_api_key="test-key",
-    )
+    return _test_settings
+
+
+# Monkey-patch at import time so all modules see test settings
+import backend.app.config  # noqa: E402
+
+backend.app.config.get_settings = get_test_settings
+
+# Now import app after settings are patched
+from backend.app.main import app  # noqa: E402
+from backend.app.security.jwt import create_token_pair  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -38,8 +51,7 @@ def event_loop():
 
 @pytest.fixture
 async def test_engine():
-    settings = get_test_settings()
-    engine = create_async_engine(settings.database_url, echo=False)
+    engine = create_async_engine("sqlite+aiosqlite:///./test.db", echo=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield engine
@@ -62,7 +74,6 @@ async def client(db_session) -> AsyncGenerator[AsyncClient, None]:
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_settings] = get_test_settings
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:

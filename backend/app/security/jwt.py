@@ -3,9 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from backend.app.config import get_settings
-
-settings = get_settings()
+import backend.app.config as config_module
 
 
 def create_access_token(
@@ -13,6 +11,7 @@ def create_access_token(
     role: str,
     requires_2fa: bool = False,
 ) -> str:
+    settings = config_module.get_settings()
     now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
@@ -27,6 +26,7 @@ def create_access_token(
 
 
 def create_refresh_token(user_id: uuid.UUID) -> str:
+    settings = config_module.get_settings()
     now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
@@ -39,6 +39,7 @@ def create_refresh_token(user_id: uuid.UUID) -> str:
 
 
 def decode_token(token: str) -> dict:
+    settings = config_module.get_settings()
     return jwt.decode(
         token,
         settings.jwt_public_key,
