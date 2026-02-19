@@ -21,10 +21,9 @@ dependencies = [
     "qrcode>=7.4.2",
     "cryptography>=43.0.0",
     # AI & Agents
-    "anthropic>=0.39.0",
+    "groq>=0.25.0",
     "langgraph>=0.2.0",
     "langchain-core>=0.3.0",
-    "langchain-anthropic>=0.3.0",
     # RAG
     "chromadb>=0.5.0",
     "sentence-transformers>=3.0.0",

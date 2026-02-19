@@ -34,10 +34,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
 
-    # Anthropic
-    anthropic_api_key: str = ""
-    anthropic_model: str = "claude-sonnet-4-5-20250929"
-    anthropic_max_tokens: int = 4096
+    # Groq
+    groq_api_key: str = ""
+    groq_model: str = "qwen/qwen3-32b"
+    groq_max_tokens: int = 4096
 
     # Stripe
     stripe_secret_key: str = ""

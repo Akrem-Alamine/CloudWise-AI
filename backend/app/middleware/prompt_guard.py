@@ -21,8 +21,9 @@ COMPILED_PATTERNS = [re.compile(p, re.IGNORECASE) for p in INJECTION_PATTERNS]
 class PromptGuardMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         if request.method in ("POST", "PUT", "PATCH"):
-            # Only check relevant endpoints
-            if "/analysis" in request.url.path:
+            # Only check relevant endpoints with JSON bodies
+            content_type = request.headers.get("content-type", "")
+            if "/analysis" in request.url.path and "multipart/form-data" not in content_type:
                 body = await request.body()
                 text = body.decode("utf-8", errors="ignore")
                 for pattern in COMPILED_PATTERNS:

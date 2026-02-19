@@ -18,10 +18,12 @@ from backend.app.security.password import hash_password
 _test_settings = Settings(
     database_url="sqlite+aiosqlite:///./test.db",
     secret_key="test-secret-key-for-testing-only",
-    jwt_algorithm="HS256",
+    jwt_private_key_path="./keys/jwt_private.pem",
+    jwt_public_key_path="./keys/jwt_public.pem",
+    jwt_algorithm="RS256",
     app_env="development",
     debug=True,
-    anthropic_api_key="test-key",
+    groq_api_key="test-key",
 )
 
 # Clear the lru_cache and replace with test settings

@@ -1,12 +1,11 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.session import get_db
 from backend.app.middleware.auth import CurrentUser
 from backend.app.schemas.analysis import (
-    AnalysisCreate,
     AnalysisListResponse,
     AnalysisReportResponse,
     AnalysisResponse,
@@ -18,8 +17,11 @@ from backend.app.services.analysis_service import (
     get_user_analyses,
     update_analysis_status,
 )
+from backend.app.services.repo_service import clone_and_read_repo, detect_language, extract_zip
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
+
+MAX_ZIP_SIZE = 50 * 1024 * 1024  # 50MB
 
 
 async def _run_analysis_workflow(analysis_id: uuid.UUID) -> None:
@@ -28,41 +30,111 @@ async def _run_analysis_workflow(analysis_id: uuid.UUID) -> None:
 
     try:
         await run_analysis_workflow(analysis_id)
-    except Exception:
-        # Error handling is done within the workflow
-        pass
+    except Exception as e:
+        import structlog
+        logger = structlog.get_logger()
+        logger.error("background_workflow.failed", analysis_id=str(analysis_id), error=str(e))
+        # Mark as failed so the frontend stops polling
+        from backend.app.db.session import async_session_factory
+        from backend.app.services.analysis_service import get_analysis, update_analysis_status
+        try:
+            async with async_session_factory() as db:
+                analysis = await get_analysis(db, analysis_id)
+                if analysis and analysis.status != "completed":
+                    await update_analysis_status(db, analysis, "failed")
+                    await db.commit()
+        except Exception:
+            pass
 
 
 @router.post("/upload", response_model=AnalysisResponse, status_code=status.HTTP_201_CREATED)
 async def upload_analysis(
-    data: AnalysisCreate,
     background_tasks: BackgroundTasks,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
+    title: str = Form("Untitled Analysis"),
+    description: str = Form(""),
+    repository_url: str = Form(""),
+    language: str = Form(""),
+    file: UploadFile | None = File(None),
 ):
-    if not data.code_content and not data.repository_url:
+    code_content: str | None = None
+    detected_language: str | None = language or None
+
+    if file and file.filename:
+        # ZIP file upload
+        if not file.filename.lower().endswith(".zip"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only ZIP files are supported",
+            )
+        zip_bytes = await file.read()
+        if len(zip_bytes) > MAX_ZIP_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="File too large (max 50MB)",
+            )
+        try:
+            code_content = extract_zip(zip_bytes)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e),
+            )
+        if not code_content.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No code files found in ZIP archive",
+            )
+        if not detected_language:
+            detected_language = detect_language(code_content)
+
+    elif repository_url:
+        # GitHub repo URL
+        if not repository_url.startswith(("https://github.com/", "https://gitlab.com/", "git@")):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please provide a valid GitHub or GitLab repository URL",
+            )
+        try:
+            code_content = await clone_and_read_repo(repository_url)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(e),
+            )
+        if not code_content.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No code files found in repository",
+            )
+        if not detected_language:
+            detected_language = detect_language(code_content)
+
+    else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Either code_content or repository_url must be provided",
+            detail="Please upload a ZIP file or provide a repository URL",
         )
 
     analysis = await create_analysis(
         db,
         user_id=current_user.id,
-        title=data.title,
-        description=data.description,
-        code_content=data.code_content,
-        language=data.language,
-        repository_url=data.repository_url,
+        title=title,
+        description=description or None,
+        code_content=code_content,
+        language=detected_language,
+        repository_url=repository_url or None,
     )
 
     await update_analysis_status(db, analysis, "processing")
+    await db.commit()
     background_tasks.add_task(_run_analysis_workflow, analysis.id)
 
     return analysis
 
 
-@router.get("/", response_model=AnalysisListResponse)
+@router.get("", response_model=AnalysisListResponse)
 async def list_analyses(
     current_user: CurrentUser,
     page: int = 1,

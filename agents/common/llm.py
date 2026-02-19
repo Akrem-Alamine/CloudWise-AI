@@ -1,16 +1,16 @@
-from anthropic import AsyncAnthropic
+from groq import AsyncGroq
 
 from backend.app.config import get_settings
 
 settings = get_settings()
 
-_client: AsyncAnthropic | None = None
+_client: AsyncGroq | None = None
 
 
-def get_llm_client() -> AsyncAnthropic:
+def get_llm_client() -> AsyncGroq:
     global _client
     if _client is None:
-        _client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+        _client = AsyncGroq(api_key=settings.groq_api_key)
     return _client
 
 
@@ -19,17 +19,20 @@ async def invoke_llm(
     user_message: str,
     model: str | None = None,
     max_tokens: int | None = None,
-    temperature: float = 0.0,
+    temperature: float = 0.6,
 ) -> tuple[str, int]:
-    """Invoke Claude and return (response_text, total_tokens)."""
+    """Invoke LLM via Groq and return (response_text, total_tokens)."""
     client = get_llm_client()
-    response = await client.messages.create(
-        model=model or settings.anthropic_model,
-        max_tokens=max_tokens or settings.anthropic_max_tokens,
+    response = await client.chat.completions.create(
+        model=model or settings.groq_model,
+        max_completion_tokens=max_tokens or settings.groq_max_tokens,
         temperature=temperature,
-        system=system_prompt,
-        messages=[{"role": "user", "content": user_message}],
+        top_p=0.95,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
     )
-    text = response.content[0].text
-    total_tokens = response.usage.input_tokens + response.usage.output_tokens
+    text = response.choices[0].message.content or ""
+    total_tokens = (response.usage.prompt_tokens + response.usage.completion_tokens) if response.usage else 0
     return text, total_tokens
