@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.db.session import get_db
@@ -19,6 +19,10 @@ from backend.app.services.analysis_service import (
 )
 from backend.app.services.repo_service import clone_and_read_repo, detect_language, extract_zip
 
+# ── Zero-Trust Level 1 ────────────────────────────────────────────────────────
+from zero_trust.exceptions import RateLimitError, ValidationError
+from zero_trust.input_validator import validate_code_text, validate_upload
+
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
 MAX_ZIP_SIZE = 50 * 1024 * 1024  # 50MB
@@ -34,7 +38,6 @@ async def _run_analysis_workflow(analysis_id: uuid.UUID) -> None:
         import structlog
         logger = structlog.get_logger()
         logger.error("background_workflow.failed", analysis_id=str(analysis_id), error=str(e))
-        # Mark as failed so the frontend stops polling
         from backend.app.db.session import async_session_factory
         from backend.app.services.analysis_service import get_analysis, update_analysis_status
         try:
@@ -49,6 +52,7 @@ async def _run_analysis_workflow(analysis_id: uuid.UUID) -> None:
 
 @router.post("/upload", response_model=AnalysisResponse, status_code=status.HTTP_201_CREATED)
 async def upload_analysis(
+    request: Request,
     background_tasks: BackgroundTasks,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
@@ -58,6 +62,8 @@ async def upload_analysis(
     language: str = Form(""),
     file: UploadFile | None = File(None),
 ):
+    ip_address = request.client.host if request.client else "unknown"
+    user_id_str = str(current_user.id)
     code_content: str | None = None
     detected_language: str | None = language or None
 
@@ -74,23 +80,46 @@ async def upload_analysis(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="File too large (max 50MB)",
             )
+
+        # ── ZT Level 1: validate raw bytes before extraction ──────────────
+        try:
+            zt_result = await validate_upload(
+                file_bytes=zip_bytes,
+                filename=file.filename,
+                user_id=user_id_str,
+                ip_address=ip_address,
+            )
+        except RateLimitError as exc:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+
+        if not zt_result.is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=zt_result.rejection_reason or "File validation failed",
+            )
+
         try:
             code_content = extract_zip(zip_bytes)
         except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(e),
-            )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
         if not code_content.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No code files found in ZIP archive",
             )
+
+        # ── ZT Level 1: scan extracted code for dangerous patterns ─────────
+        code_zt = validate_code_text(code_content, user_id_str, ip_address)
+        if code_zt.detected_patterns:
+            # Store risk metadata in description for audit trail
+            risk_note = f" [ZT flags: {', '.join(code_zt.detected_patterns[:5])}]"
+            description = (description or "") + risk_note
+
         if not detected_language:
             detected_language = detect_language(code_content)
 
     elif repository_url:
-        # GitHub repo URL
         if not repository_url.startswith(("https://github.com/", "https://gitlab.com/", "git@")):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -99,15 +128,24 @@ async def upload_analysis(
         try:
             code_content = await clone_and_read_repo(repository_url)
         except ValueError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(e),
-            )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
         if not code_content.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="No code files found in repository",
             )
+
+        # ── ZT Level 1: scan cloned repo code ─────────────────────────────
+        try:
+            code_zt = validate_code_text(code_content, user_id_str, ip_address)
+        except RateLimitError as exc:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+
+        if code_zt.detected_patterns:
+            risk_note = f" [ZT flags: {', '.join(code_zt.detected_patterns[:5])}]"
+            description = (description or "") + risk_note
+
         if not detected_language:
             detected_language = detect_language(code_content)
 
@@ -142,12 +180,7 @@ async def list_analyses(
     db: AsyncSession = Depends(get_db),
 ):
     analyses, total = await get_user_analyses(db, current_user.id, page, page_size)
-    return AnalysisListResponse(
-        items=analyses,
-        total=total,
-        page=page,
-        page_size=page_size,
-    )
+    return AnalysisListResponse(items=analyses, total=total, page=page, page_size=page_size)
 
 
 @router.get("/{analysis_id}", response_model=AnalysisResponse)
