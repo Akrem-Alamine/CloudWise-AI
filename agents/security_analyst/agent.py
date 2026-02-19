@@ -1,4 +1,5 @@
 import json
+from agents.common.json_parser import extract_json
 from typing import Any
 
 from agents.common.base_agent import BaseAgent
@@ -42,14 +43,7 @@ class SecurityAnalystAgent(BaseAgent):
         response, tokens = await invoke_llm(SECURITY_SYSTEM_PROMPT, user_message)
         self._tokens_used += tokens
 
-        try:
-            llm_result = json.loads(response)
-        except json.JSONDecodeError:
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
-                llm_result = json.loads(json_str)
-            else:
-                llm_result = {"findings": [], "security_score": 50}
+        llm_result = extract_json(response, fallback={"findings": [], "security_score": 50})
 
         # Merge static + LLM findings
         llm_findings = llm_result.get("findings", [])

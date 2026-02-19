@@ -1,4 +1,5 @@
 import json
+from agents.common.json_parser import extract_json
 from typing import Any
 
 from agents.common.base_agent import BaseAgent
@@ -30,14 +31,7 @@ class BestPracticesAuditorAgent(BaseAgent):
         response, tokens = await invoke_llm(AUDITOR_SYSTEM_PROMPT, user_message)
         self._tokens_used += tokens
 
-        try:
-            result = json.loads(response)
-        except json.JSONDecodeError:
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
-                result = json.loads(json_str)
-            else:
-                result = {"overall_score": 50, "pillar_scores": {}}
+        result = extract_json(response, fallback={"overall_score": 50, "pillar_scores": {}})
 
         return result
 

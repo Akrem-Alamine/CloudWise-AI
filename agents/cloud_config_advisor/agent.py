@@ -1,4 +1,5 @@
 import json
+from agents.common.json_parser import extract_json
 from typing import Any
 
 from agents.cloud_config_advisor.prompts import (
@@ -53,14 +54,7 @@ class CloudConfigAdvisorAgent(BaseAgent):
         response, tokens = await invoke_llm(CLOUD_ADVISOR_SYSTEM_PROMPT, user_message)
         self._tokens_used += tokens
 
-        try:
-            result = json.loads(response)
-        except json.JSONDecodeError:
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
-                result = json.loads(json_str)
-            else:
-                result = {"recommended_provider": "aws", "provider_comparisons": []}
+        result = extract_json(response, fallback={"recommended_provider": "aws", "provider_comparisons": []})
 
         return result
 

@@ -1,4 +1,5 @@
 import json
+from agents.common.json_parser import extract_json
 from typing import Any
 
 from agents.common.base_agent import BaseAgent
@@ -32,15 +33,7 @@ class PlannerAgent(BaseAgent):
         response, tokens = await invoke_llm(PLANNER_SYSTEM_PROMPT, user_message)
         self._tokens_used += tokens
 
-        try:
-            result = json.loads(response)
-        except json.JSONDecodeError:
-            # Try to extract JSON from markdown code blocks
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
-                result = json.loads(json_str)
-            else:
-                result = {"plan": {"raw_response": response}}
+        result = extract_json(response, fallback={"plan": {"raw_response": response}})
 
         return result
 

@@ -1,4 +1,5 @@
 import json
+from agents.common.json_parser import extract_json
 from typing import Any
 
 from agents.common.base_agent import BaseAgent
@@ -31,19 +32,10 @@ class CriticAgent(BaseAgent):
         response, tokens = await invoke_llm(CRITIC_SYSTEM_PROMPT, user_message)
         self._tokens_used += tokens
 
-        try:
-            result = json.loads(response)
-        except json.JSONDecodeError:
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
-                result = json.loads(json_str)
-            else:
-                result = {
-                    "validation_passed": True,
-                    "needs_revision": False,
-                    "overall_confidence": 70,
-                    "issues": [],
-                }
+        result = extract_json(response, fallback={
+            "validation_passed": True, "needs_revision": False,
+            "overall_confidence": 70, "issues": [],
+        })
 
         return result
 

@@ -2,8 +2,15 @@ import json
 from typing import Any
 
 from agents.common.base_agent import BaseAgent
+from agents.common.json_parser import extract_json
 from agents.common.llm import invoke_llm
 from agents.report_generator.prompts import REPORT_SYSTEM_PROMPT, REPORT_USER_TEMPLATE
+
+_FALLBACK = {
+    "executive_summary": "Report generation encountered a parsing error.",
+    "overall_score": 0,
+    "pillar_scores": {},
+}
 
 
 class ReportGeneratorAgent(BaseAgent):
@@ -30,30 +37,15 @@ class ReportGeneratorAgent(BaseAgent):
         response, tokens = await invoke_llm(REPORT_SYSTEM_PROMPT, user_message, max_tokens=4096)
         self._tokens_used += tokens
 
-        try:
-            result = json.loads(response)
-        except json.JSONDecodeError:
-            if "```json" in response:
-                json_str = response.split("```json")[1].split("```")[0]
-                result = json.loads(json_str)
-            else:
-                result = {
-                    "executive_summary": "Report generation encountered an error.",
-                    "overall_score": 0,
-                    "pillar_scores": {},
-                }
-
-        return result
+        return extract_json(response, fallback=_FALLBACK)
 
     async def validate(self, results: dict[str, Any]) -> dict[str, Any]:
-        # Ensure required fields
         if "executive_summary" not in results:
             results["executive_summary"] = "Analysis complete."
         if "overall_score" not in results:
-            # Calculate from pillar scores
             pillar_scores = results.get("pillar_scores", {})
             if pillar_scores:
-                scores = [v for v in pillar_scores.values() if isinstance(v, int | float)]
+                scores = [v for v in pillar_scores.values() if isinstance(v, (int, float))]
                 results["overall_score"] = int(sum(scores) / len(scores)) if scores else 0
         results["overall_score"] = max(0, min(100, results.get("overall_score", 0)))
         return results

@@ -34,5 +34,11 @@ async def invoke_llm(
         ],
     )
     text = response.choices[0].message.content or ""
+
+    # qwen3 reasoning models emit <think>...</think> blocks before the answer.
+    # Strip them so downstream JSON parsing always sees clean output.
+    import re
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+
     total_tokens = (response.usage.prompt_tokens + response.usage.completion_tokens) if response.usage else 0
     return text, total_tokens
